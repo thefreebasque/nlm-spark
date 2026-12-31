@@ -1,0 +1,23 @@
+# data and derived artifacts (never commit challenge data, vocabularies or indexes)
+data/
+index/
+io/
+external/
+materials/
+rules/
+eval/*pred*.jsonl
+eval/*trace*.jsonl
+eval/*scores*.jsonl
+*.db
+*.gz
+*.xz
+*.zip
+*.rrf
+*.RRF
+oom
+__pycache__/
+*.pyc
+.env
+registration_text.json
+reg_text.py
+src/exp_dbt2.py
