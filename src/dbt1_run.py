@@ -75,6 +75,13 @@ class D1:
                 if c['vocab'] not in best or len(c['name']) < len(best[c['vocab']]['name']):
                     best[c['vocab']] = c
             keep = {k: v for k, v in best.items() if k != 'UMLS'} or best
+            # add same-named concepts from other preferred vocabularies (e.g. LOINC + SNOMED CT for 'Marital status')
+            names = {norm(c['name']) for c in keep.values()}
+            for nm in names:
+                for i in self.exact.get(nm, []):
+                    c = self.concepts[i]
+                    if c['vocab'] != 'UMLS' and c['vocab'] not in keep and norm(c['name']) == nm:
+                        keep[c['vocab']] = c
             return {k: [f"{c['code']} | {c['name']}"] for k, c in keep.items()}, 'exact'
         # 2. dbGaP's own curated ontology tags on this variable (challenge snapshot)
         if v and v.get('tags'):
