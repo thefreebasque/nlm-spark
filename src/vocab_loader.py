@@ -103,6 +103,28 @@ def load_medgen(out, stats):
         emit(out, 'SNOMED_CT', code, terms[0], terms, 'medgen_snomed'); stats['medgen_SNOMED_CT'] += 1
     return True
 
+def load_wikidata(out, stats):
+    """Wikidata items with a UMLS CUI (property P2892), CC0. Adds UMLS CUIs that MedGen lacks, with English labels and aliases.
+    Files: data/vocab/wikidata/pairs.tsv (qid<TAB>cui) and labels.jsonl ({"qid", "label", "aliases"}), from src/fetch_wikidata_cui.py.
+    A partial labels file is fine: only items whose labels have been fetched are added."""
+    pp = 'data/vocab/wikidata/pairs.tsv'; lp = 'data/vocab/wikidata/labels.jsonl'
+    if not (os.path.exists(pp) and os.path.exists(lp)): return None
+    q2c = collections.defaultdict(list)
+    for line in open(pp, encoding='utf-8'):
+        t = line.rstrip('\n').split('\t')
+        if len(t) >= 2 and t[1].startswith('C') and t[1] not in q2c[t[0]]: q2c[t[0]].append(t[1])
+    cui_terms = collections.defaultdict(list)
+    for line in open(lp, encoding='utf-8'):
+        try: d = json.loads(line)
+        except Exception: continue
+        terms = [x for x in [d.get('label')] + list(d.get('aliases') or []) if x]
+        for cui in q2c.get(d.get('qid'), []):
+            for t in terms:
+                if t not in cui_terms[cui] and len(cui_terms[cui]) < 40: cui_terms[cui].append(t)
+    for cui, terms in cui_terms.items():
+        emit(out, 'UMLS', cui, terms[0], terms, 'wikidata'); stats['wikidata_UMLS'] += 1
+    return True
+
 def load_loinc_full(out, stats):
     p = os.path.join(LIC, 'loinc', 'Loinc.csv')
     if not os.path.exists(p): return None
@@ -137,9 +159,14 @@ def main():
         if os.path.exists(p):
             for l in open(p, encoding='utf-8'):
                 d = json.loads(l)
-                terms = [t for t in [d.get('name'), d.get('short'), d.get('component')] if t]
-                terms += [t.strip() for t in (d.get('related') or '').split(';') if t.strip()][:20]
-                emit(out, 'LOINC', d['code'], d.get('name') or '', list(dict.fromkeys(terms)), 'loinc_ct'); stats['ct_LOINC'] += 1
+                name = d.get('name') or ''
+                if name.lower().startswith('deprecated'):
+                    stats['ct_LOINC_deprecated_skipped'] += 1
+                    continue
+                # Related-name fragments include component words ("Height", "Platelet") and
+                # axis labels ("Random", "Point in time") that create false exact matches.
+                terms = [t for t in [name, d.get('short')] if t]
+                emit(out, 'LOINC', d['code'], name, list(dict.fromkeys(terms)), 'loinc_ct'); stats['ct_LOINC'] += 1
     # snapshot tags: add LOINC/UMLS names not already present (cheap, from challenge data)
     seen_loinc = set(); seen_umls = set()
     if os.path.exists(a.out):
@@ -147,6 +174,7 @@ def main():
     tag_rows = [json.loads(l) for l in open('index/onto_concepts.jsonl', encoding='utf-8')] if os.path.exists('index/onto_concepts.jsonl') else []
     if not have_umls:
         load_medgen(out, stats)
+        load_wikidata(out, stats)
     if not have_umls:
         for d in tag_rows:
             src = d['src']
@@ -174,7 +202,7 @@ def main():
     out.close()
     # de-duplicate (vocab, code): merge terms, prefer licensed sources
     merged = {}
-    order = {'umls': 0, 'snomed_rf2': 0, 'loinc_full': 0, 'snomed_ols': 1, 'loinc_ct': 1, 'rxnorm_prescribe': 1, 'dbgap_tags': 2, 'medgen': 1, 'medgen_snomed': 1}
+    order = {'umls': 0, 'snomed_rf2': 0, 'loinc_full': 0, 'snomed_ols': 1, 'loinc_ct': 1, 'rxnorm_prescribe': 1, 'dbgap_tags': 2, 'medgen': 1, 'medgen_snomed': 1, 'wikidata': 2}
     for l in open(a.out + '.tmp', encoding='utf-8'):
         d = json.loads(l); k = (d['vocab'], d['code'])
         if k not in merged:

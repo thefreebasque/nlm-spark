@@ -22,11 +22,18 @@ def expand_abbr(s):
         low = re.sub(pat, rep, low, flags=re.I)
     return low
 
+def code_like(name):
+    """Short study codes (LIPO, CREAT, BCPH) often collide with unrelated aliases."""
+    n = (name or '').strip()
+    return bool(n) and ' ' not in n and '_' not in n and len(n) <= 6 and n.upper() == n and any(c.isalpha() for c in n)
+
 def query_variants(name, desc):
     """Candidate query strings, most specific first."""
     base = clean_desc(name, desc)
     out = []
-    for q in [base, desc, decamel(name), expand_abbr(base), expand_abbr(decamel(name) + ' ' + base)]:
+    name_q = [] if code_like(name) else [decamel(name)]
+    combo = [] if code_like(name) else [expand_abbr(decamel(name) + ' ' + base)]
+    for q in [base, desc] + name_q + [expand_abbr(base)] + combo:
         q = (q or '').strip(' .:-')
         if q and q not in out: out.append(q)
     # drop a trailing generic head noun: 'Hypertension Diagnosis' -> 'Hypertension'
