@@ -167,6 +167,14 @@ class D1:
         if best:
             c = best[1]
             return {c['vocab']: [f"{c['code']} | {c['name']}"]}, 'bm25_covered'
+        # 5. dataset context: bone densitometry (DXA) measurement variables are reported as part of a DXA study report
+        if v and 'dxa' in (v.get('dataset_name') or '').lower().replace('_', ' '):
+            txt = (name + ' ' + desc).lower()
+            if re.search(r'\bbmc\b|\bbmd\b|bone mineral|bone area|\bt-score|\bz-score', txt):
+                for i in self.exact.get(norm('Study report Skeletal system DXA'), []):
+                    c = self.concepts[i]
+                    if c['vocab'] == 'LOINC':
+                        return {'LOINC': [f"{c['code']} | {c['name']}"]}, 'dataset_dxa'
         return None, 'none'
 
 def main():
