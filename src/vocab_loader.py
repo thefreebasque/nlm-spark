@@ -73,6 +73,36 @@ def load_snomed_rf2(out, stats):
         emit(out, 'SNOMED_CT', cid, e['pref'] or e['terms'][0], e['terms'], 'snomed_rf2'); stats['rf2_SNOMED_CT'] += 1
     return True
 
+def load_medgen(out, stats):
+    """NCBI MedGen MGCONSO.RRF (public NCBI download). Adds UMLS CUIs (with synonyms and source names,
+    including SNOMED CT US synonyms) and SNOMED CT synonyms that the OLS label harvest lacks."""
+    import gzip
+    p = 'data/vocab/medgen/MGCONSO.RRF.gz'
+    if not os.path.exists(p): return None
+    cui_terms = collections.defaultdict(list)
+    snomed = collections.defaultdict(list)
+    with gzip.open(p, 'rt', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            t = line.rstrip('\n').split('|')
+            if len(t) < 13 or t[0] == '#CUI': continue
+            cui, sab, code, term, supp = t[0], t[8], t[10], t[11], t[12]
+            if supp == 'O' or not term: continue
+            if cui.startswith('C') and term not in cui_terms[cui] and len(cui_terms[cui]) < 40:
+                cui_terms[cui].append(term)
+            if sab == 'SNOMEDCT_US' and term not in snomed[code] and len(snomed[code]) < 40:
+                snomed[code].append(term)
+    pref = {}
+    with gzip.open(p, 'rt', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            t = line.rstrip('\n').split('|')
+            if len(t) < 13 or t[0] == '#CUI': continue
+            if t[1] == 'P' and t[3] == 'Y' and t[0] not in pref: pref[t[0]] = t[11]
+    for cui, terms in cui_terms.items():
+        emit(out, 'UMLS', cui, pref.get(cui) or terms[0], terms, 'medgen'); stats['medgen_UMLS'] += 1
+    for code, terms in snomed.items():
+        emit(out, 'SNOMED_CT', code, terms[0], terms, 'medgen_snomed'); stats['medgen_SNOMED_CT'] += 1
+    return True
+
 def load_loinc_full(out, stats):
     p = os.path.join(LIC, 'loinc', 'Loinc.csv')
     if not os.path.exists(p): return None
@@ -116,6 +146,8 @@ def main():
         pass
     tag_rows = [json.loads(l) for l in open('index/onto_concepts.jsonl', encoding='utf-8')] if os.path.exists('index/onto_concepts.jsonl') else []
     if not have_umls:
+        load_medgen(out, stats)
+    if not have_umls:
         for d in tag_rows:
             src = d['src']
             if src.startswith('LOINC') and not (have_loinc):
@@ -142,7 +174,7 @@ def main():
     out.close()
     # de-duplicate (vocab, code): merge terms, prefer licensed sources
     merged = {}
-    order = {'umls': 0, 'snomed_rf2': 0, 'loinc_full': 0, 'snomed_ols': 1, 'loinc_ct': 1, 'rxnorm_prescribe': 1, 'dbgap_tags': 2}
+    order = {'umls': 0, 'snomed_rf2': 0, 'loinc_full': 0, 'snomed_ols': 1, 'loinc_ct': 1, 'rxnorm_prescribe': 1, 'dbgap_tags': 2, 'medgen': 1, 'medgen_snomed': 1}
     for l in open(a.out + '.tmp', encoding='utf-8'):
         d = json.loads(l); k = (d['vocab'], d['code'])
         if k not in merged:

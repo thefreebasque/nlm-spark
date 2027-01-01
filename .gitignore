@@ -21,3 +21,6 @@ __pycache__/
 registration_text.json
 reg_text.py
 src/exp_dbt2.py
+models/
+tools/
+*.gguf

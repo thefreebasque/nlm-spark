@@ -1,0 +1,4 @@
+# SPARK dbGaP dbt1 image: same as Dockerfile.dbgap with the task fixed by SPARK_TASK,
+# so it can be called as: run.py <input.jsonl> <output.jsonl>
+FROM localhost/spark-dbgap
+ENV SPARK_TASK=dbt1

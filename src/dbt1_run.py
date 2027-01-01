@@ -7,6 +7,36 @@ import json, argparse, sys, os, re, time, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bm25 import BM25, tokenize, stem
 
+ABBR = [(r'\bocc\b', 'occupational'), (r'\bexp\b', 'exposure'), (r'\bdx\b', 'diagnosis'),
+        (r'\bhx\b', 'history'), (r'\bfh\b', 'family history'), (r'\bbmc\b', 'bone mineral content'),
+        (r'\bbmd\b', 'bone mineral density'), (r'\bwt\b', 'weight'), (r'\bht\b', 'height'), (r'\bbp\b', 'blood pressure')]
+GENERIC = {'diagnosis', 'diagnosi', 'history', 'status', 'total', 'result', 'value', 'indicator', 'code', 'type', 'flag'}
+
+def decamel(s):
+    s = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', s or '')
+    return s.replace('_', ' ')
+
+def expand_abbr(s):
+    low = s
+    for pat, rep in ABBR:
+        low = re.sub(pat, rep, low, flags=re.I)
+    return low
+
+def query_variants(name, desc):
+    """Candidate query strings, most specific first."""
+    base = clean_desc(name, desc)
+    out = []
+    for q in [base, desc, decamel(name), expand_abbr(base), expand_abbr(decamel(name) + ' ' + base)]:
+        q = (q or '').strip(' .:-')
+        if q and q not in out: out.append(q)
+    # drop a trailing generic head noun: 'Hypertension Diagnosis' -> 'Hypertension'
+    for q in list(out):
+        w = q.split()
+        if len(w) >= 2 and stem(w[-1].lower().strip('.')) in GENERIC:
+            q2 = ' '.join(w[:-1])
+            if q2 not in out: out.append(q2)
+    return out
+
 FIELD = {'SNOMED_CT': 'SNOMED_CT_targets', 'LOINC': 'LOINC_targets', 'RxNorm': 'RxNorm_targets', 'UMLS': 'UMLS_targets'}
 PREF = {'SNOMED_CT': 0, 'LOINC': 1, 'RxNorm': 2, 'UMLS': 3}
 
@@ -64,7 +94,7 @@ class D1:
         v = self.lookup_var(sv)
         # 1. exact normalized string match against concept terms (preferred vocabularies first)
         cands = []
-        for q in [clean_desc(name, desc), desc, name]:
+        for q in query_variants(name, desc):
             k = norm(q)
             if k and k in self.exact:
                 cands = self.exact[k]; break
@@ -113,15 +143,30 @@ class D1:
             # keep preferred vocabularies; UMLS only if nothing else
             keep = {k: v for k, v in best.items() if k != 'UMLS'} or best
             return {k: [f"{c['code']} | {c['name']}"] for k, c in keep.items()}, 'exact'
-        # 4. BM25 best candidate if its terms are well covered by the query
-        q = clean_desc(name, desc) or name
-        res = self.bm.search(q, topk=10)
-        qt = set(tokenize(q))
-        for i, s in res:
-            c = self.concepts[i]
-            ct = set(tokenize(c['name']))
-            if ct and len(ct & qt) / len(ct) >= 0.99 and len(ct) >= 1 and len(qt) <= len(ct) + 2:
-                return {c['vocab']: [f"{c['code']} | {c['name']}"]}, 'bm25_covered'
+        # 4. BM25 candidates over query variants; the candidate name must be fully contained in the query and explain most of it
+        best = None
+        for q in query_variants(name, desc):
+            qt = set(tokenize(q))
+            if not qt: continue
+            for i2, sc in self.bm.search(q, topk=25):
+                c = self.concepts[i2]
+                ct = set(tokenize(c['name']))
+                for t in c['terms'][:15]:
+                    tt = set(tokenize(t))
+                    if tt and len(tt & qt) / len(tt | qt) > len(ct & qt) / max(1, len(ct | qt)):
+                        ct = tt
+                if not ct: continue
+                cover_c = len(ct & qt) / len(ct)
+                cover_q = len(ct & qt) / len(qt)
+                if cover_c < 0.8 or cover_q < 0.5: continue
+                if len(ct) == 1 and next(iter(ct)) in GENERIC: continue
+                key = (round(cover_q, 3), -PREF.get(c['vocab'], 9), -len(c['name']))
+                if best is None or key > best[0]:
+                    best = (key, c)
+            if best: break
+        if best:
+            c = best[1]
+            return {c['vocab']: [f"{c['code']} | {c['name']}"]}, 'bm25_covered'
         return None, 'none'
 
 def main():
@@ -145,7 +190,7 @@ def main():
             methods[how] += 1
             mt = {'mapping_type': '', 'UMLS_targets': [], 'RxNorm_targets': [], 'SNOMED_CT_targets': [], 'LOINC_targets': []}
             if tg is None:
-                mt['mapping_type'] = 'none'; mt['UMLS_targets'] = ['ONT_NONE']
+                mt['mapping_type'] = 'none'; mt['ONT_NONE'] = 'ONT_NONE'
             else:
                 for voc, lst in tg.items(): mt[FIELD[voc]] = lst
             fo.write(json.dumps({'metadata': md, 'source_variable': sv, 'mapping_targets': mt}) + '\n'); n += 1

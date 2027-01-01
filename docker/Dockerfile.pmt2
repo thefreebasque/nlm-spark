@@ -1,0 +1,9 @@
+# SPARK PubMed/PMC pmt2 image. CPU only, offline. PubMed indexes are mounted at /opt/spark/pubmed
+# (pubmed_abs.db, pubmed_docs.db, pubmed_rowmap.db) or baked in at build time if placed in docker/pubmed/.
+# Run: podman run --rm --network none -v /var/tmp/spark-index:/opt/spark/pubmed:ro -v $PWD/io:/io spark-pmt2 /io/pmt2_input.jsonl /io/pmt2_output.jsonl
+FROM docker.io/library/python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SPARK_BIG=/opt/spark/pubmed SPARK_TASK=pmt2
+WORKDIR /opt/spark
+COPY src/ /opt/spark/src/
+COPY docker/run.py /opt/spark/run.py
+ENTRYPOINT ["python", "/opt/spark/run.py"]
